@@ -4,10 +4,10 @@ import os
 from .BaseDataset import BaseDataset
 
 MAX_SEQ_LEN = 30
-MAX_CURVE_POINTS = 800
+MAX_POINTS = 800  # używamy tej samej konwencji co w DiscriminatorDataset
 
 class GeneratorDataset(BaseDataset):
-    def __init__(self, root_dir, max_seq_len=MAX_SEQ_LEN, max_points=MAX_CURVE_POINTS):
+    def __init__(self, root_dir, max_seq_len=MAX_SEQ_LEN, max_points=MAX_POINTS):
         super().__init__(root_dir, max_letter_seq_len=max_seq_len)
         self.max_points = max_points
 
@@ -46,35 +46,38 @@ class GeneratorDataset(BaseDataset):
     def _load_curves(self, fpath):
         data = np.load(fpath, allow_pickle=True)
         curves = data['curves']
-        if curves.shape[1] > self.max_points:
-            curves = curves[:, :self.max_points, :]
+        if curves.shape[0] > self.max_points:
+            curves = curves[:self.max_points]
+        else:
+            pad = np.zeros((self.max_points - curves.shape[0], 4, 2), dtype=np.float32)
+            curves = np.vstack([curves, pad])
         return torch.tensor(curves, dtype=torch.float32)
+
     def __len__(self):
         return len(self.files)
 
 
-
-def collate_fn_gen(batch, max_curves=200):
+def collate_fn_gen(batch, max_points=200):
     points_batch, author_batch, word_batch, letter_batch = [], [], [], []
 
     for b in batch:
         pts = b['points']  # [num_curves, 4, 2]
-        num_curves = pts.shape[0]
+        num_points = pts.shape[0]
 
-        # padding / obcinanie do dokładnie max_curves
-        if num_curves < max_curves:
-            pad_size = max_curves - num_curves
+        # padding / obcinanie do dokładnie max_points
+        if num_points < max_points:
+            pad_size = max_points - num_points
             pad = torch.zeros((pad_size, pts.shape[1], 2), dtype=pts.dtype)
             pts = torch.cat([pts, pad], dim=0)
-        elif num_curves > max_curves:
-            pts = pts[:max_curves]
+        elif num_points > max_points:
+            pts = pts[:max_points]
 
         points_batch.append(pts)
         author_batch.append(b['author_idx'])
         word_batch.append(b['word_idx'])
         letter_batch.append(b['letter_indices'])
 
-    points_batch = torch.stack(points_batch)  # [B, max_curves, 4, 2]
+    points_batch = torch.stack(points_batch)  # [B, max_points, 4, 2]
     return {
         'points': points_batch,
         'author_idx': torch.stack(author_batch),
@@ -83,20 +86,18 @@ def collate_fn_gen(batch, max_curves=200):
     }
 
 
-
-
 # ---------------------------
 # Test sanity check
 # ---------------------------
 if __name__ == "__main__":
     ROOT_DIR = "/home/tobi/PracaDyplomowa/data/word_bezier_generator"
-    dataset = GeneratorDataset(ROOT_DIR, max_seq_len=25)
+    dataset = GeneratorDataset(ROOT_DIR, max_seq_len=25, max_points=500)
 
     from torch.utils.data import DataLoader
     loader = DataLoader(dataset, batch_size=4, shuffle=True, collate_fn=collate_fn_gen)
 
     for batch in loader:
-        print("Points:", batch['points'].shape)             # [B, max_curves, 4, 2]
+        print("Points:", batch['points'].shape)             # [B, max_points, 4, 2]
         print("Author idx:", batch['author_idx'])           # [B]
         print("Word idx:", batch['word_idx'])               # [B]
         print("Letter indices:", batch['letter_indices'].shape)  # [B, max_seq_len]
